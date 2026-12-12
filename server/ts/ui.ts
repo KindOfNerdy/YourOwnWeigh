@@ -1,6 +1,7 @@
 /** Small server-rendered views shared by the Worker and local Node entrypoint. */
 import { scaleModel } from "./models.ts";
 import { METRICS, storedMeasures, type Metric } from "./metrics.ts";
+import { screenName, type ScreenChoice } from "./screens.ts";
 import { WEB_APP_VERSION } from "./version.ts";
 import {
   LOCALES,
@@ -345,11 +346,33 @@ export function userReadingsPage(
         : `<p class="empty">${T("userReadings.none")}</p>`
     }</section>`;
 }
+/** One person's screens on one scale: reorder with the arrows (app.js moves
+ * the row), hide by clearing the box. Checked boxes submit in display order. */
+function screenOrder(scale: Row, choice: ScreenChoice, t: Translate): string {
+  const T = (key: MessageKey) => e(t(key));
+  const box = (id: number, checked: boolean) =>
+    `<label><input type="checkbox" name="screens_${e(scale.id)}" value="${id}"${checked ? " checked" : ""}> ${e(screenName(id, t))}</label>`;
+  const move = (id: number, direction: "up" | "down") => {
+    const label = e(
+      t(direction === "up" ? "users.screensMoveUp" : "users.screensMoveDown", {
+        screen: screenName(id, t),
+      }),
+    );
+    return `<button type="button" class="text-button" data-move-screen="${direction}" title="${label}" aria-label="${label}">${direction === "up" ? "↑" : "↓"}</button>`;
+  };
+  return `<details class="advanced-settings screen-order"><summary>${e(t("users.screensOn", { scale: String(scale.label ?? "") }))}</summary>
+    <p>${T("users.screensIntro")}</p><input type="hidden" name="screens_scale" value="${e(scale.id)}">
+    <p class="screen-heading">${T("users.screensShown")}</p>
+    <ol class="screen-list"><li class="screen-fixed"><label><input type="checkbox" checked disabled> ${T("screen.weight")}</label><span class="hint">${T("users.screensAlwaysFirst")}</span></li>${choice.shown.map((id) => `<li>${box(id, true)}<span class="screen-moves">${move(id, "up")}${move(id, "down")}</span></li>`).join("")}</ol>
+    ${choice.hidden.length ? `<p class="screen-heading">${T("users.screensHidden")}</p><ul class="screen-list">${choice.hidden.map((id) => `<li>${box(id, false)}</li>`).join("")}</ul>` : ""}
+    <p class="notice">${T("users.screensHint")}</p></details>`;
+}
 function userFields(
   user: Row | null,
   scales: Row[],
   members: Set<number>,
   t: Translate,
+  screens?: Map<number, ScreenChoice>,
 ): string {
   const T = (key: MessageKey) => e(t(key));
   return `<div class="device-grid"><label>${T("users.name")}<input name="name" value="${e(user?.name)}" required></label><label>${T("users.shortName")}<input name="short_name" value="${e(user?.short_name)}" maxlength="3" required></label>
@@ -364,7 +387,10 @@ function userFields(
         : scales.length === 1
           ? `<label><input type="checkbox" name="scales" value="${e(scales[0].id)}"${!user || members.has(scales[0].id) ? " checked" : ""}> ${T("users.onScale")}</label>`
           : ""
-    }`;
+    }${scales
+      .filter((s) => members.has(s.id) && screens?.has(s.id))
+      .map((s) => screenOrder(s, screens!.get(s.id)!, t))
+      .join("")}`;
 }
 /** Shown once after creating a Sync token; only its hash is stored. */
 export function syncTokenPage(
@@ -431,6 +457,8 @@ export function usersPage(
   fetchMode?: "verified-tls" | "plaintext-http",
   importScaleId?: number,
   language: Language = "en",
+  /** Per user and scale, the screens that person can reorder there. */
+  screens: Map<number, Map<number, ScreenChoice>> = new Map(),
 ): string {
   const t = translator(language);
   const T = (key: MessageKey) => e(t(key));
@@ -473,7 +501,7 @@ export function usersPage(
         (
           u,
         ) => `<dialog id="edit-user-${e(u.id)}"><button type="button" class="dialog-close" data-close-dialog>×</button><h2>${e(t("users.edit", { name: String(u.name ?? "") }))}</h2>
-      <form action="/users/${e(u.id)}" method="post">${hidden(csrf)}${userFields(u, scales, memberships.get(u.id) ?? new Set(), t)}<div class="dialog-actions"><button>${T("users.save")}</button></div></form>
+      <form action="/users/${e(u.id)}" method="post">${hidden(csrf)}${userFields(u, scales, memberships.get(u.id) ?? new Set(), t, screens.get(u.id))}<div class="dialog-actions"><button>${T("users.save")}</button></div></form>
       <div class="dialog-actions"><form action="/users/${e(u.id)}" method="post">${hidden(csrf)}<input type="hidden" name="purpose" value="retire"><button class="secondary">${T("users.retire")}</button></form>
       <form action="/users/${e(u.id)}/delete" method="post" data-confirm="${T("users.confirmDelete")}">${hidden(csrf)}<button class="danger">${T("users.delete")}</button></form></div></dialog>`,
       )
