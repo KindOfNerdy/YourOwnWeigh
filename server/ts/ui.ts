@@ -70,12 +70,13 @@ export function scaleBatteries(
   language: Language = "en",
 ): string {
   const t = translator(language);
+  const named = scales.length > 1;
   const badges = scales
     .map((s) => {
       const level = batteryOf(s);
       if (level === null) return "";
       const low = level <= LOW_BATTERY;
-      return `<span class="badge scale-battery${low ? " warn" : ""}" title="${e(t("battery.reportedTitle", { time: timeLabel(s.last_session_at, language) }))}">${SCALE_ICON}<span>${e(s.label)}</span>${batteryIcon(level)}<span>${level} %</span>${low ? `<span>· ${e(batteryAction(s.model, language))}</span>` : ""}</span>`;
+      return `<span class="badge scale-battery${low ? " warn" : ""}" title="${e(t("battery.reportedTitle", { time: timeLabel(s.last_session_at, language) }))}">${SCALE_ICON}${named ? `<span>${e(s.label)}</span>` : ""}${batteryIcon(level)}<span>${level} %</span>${low ? `<span>· ${e(batteryAction(s.model, language))}</span>` : ""}</span>`;
     })
     .join("");
   return badges ? `<div class="scale-batteries">${badges}</div>` : "";
@@ -166,20 +167,30 @@ export function layout(
   title: string,
   body: string,
   csrf: string,
-  loggedIn: boolean,
+  account: { username: string; role: string } | null,
   notice = "",
   active = "",
   language: Language = "en",
 ): string {
   const t = translator(language);
+  const loggedIn = account !== null;
   const links = [
     ["/", t("nav.dashboard")],
     ["/readings", t("nav.readings")],
-    ["/scales", t("nav.scales")],
-    ["/users", t("nav.users")],
+    ...(account?.role === "admin"
+      ? [
+          ["/scales", t("nav.scales")],
+          ["/users", t("nav.users")],
+        ]
+      : []),
     ["/sync", t("nav.sync")],
-    ["/settings", t("nav.settings")],
-    ["/firmware", t("nav.firmware")],
+    ...(account?.role === "admin"
+      ? [
+          ["/firmware", t("nav.firmware")],
+          ["/admin", t("nav.admin")],
+        ]
+      : []),
+    ["/account", t("nav.account")],
   ];
   return `<!doctype html><html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <title>${e(title)} · YourOwnWeigh</title><link rel="icon" href="/favicon.png" type="image/png">
@@ -206,14 +217,19 @@ export function setupPage(
   const T = (key: MessageKey) => e(t(key));
   if (bootstrapRequired && !unlocked)
     return `<section><h1>${T("setup.welcome")}</h1><p>${T("setup.tokenIntro")}</p><form method="post">${hidden(csrf)}<input type="hidden" name="step" value="bootstrap"><label>${T("setup.token")}<input name="bootstrap_token" type="password" required autocomplete="off"></label><button>${T("common.continue")}</button></form></section>`;
-  return `<section><h1>${T("setup.passwordTitle")}</h1><p>${T("setup.passwordIntro")}</p><form method="post">${hidden(csrf)}<input type="hidden" name="step" value="password"><label>${T("auth.adminPassword")}<input name="password" type="password" minlength="8" required autocomplete="new-password"></label><label>${T("setup.confirmAdmin")}<input name="confirm" type="password" minlength="8" required autocomplete="new-password"></label>
+  return `<section><h1>${T("setup.passwordTitle")}</h1><p>${T("setup.passwordIntro")}</p><form method="post">${hidden(csrf)}<input type="hidden" name="step" value="password"><label>${T("auth.username")}<input name="username" value="admin" maxlength="64" required autocomplete="username"></label><label>${T("auth.adminPassword")}<input name="password" type="password" minlength="8" required autocomplete="new-password"></label><label>${T("setup.confirmAdmin")}<input name="confirm" type="password" minlength="8" required autocomplete="new-password"></label>
     <label><input type="checkbox" name="separate_sync" value="1" data-toggle="setup-sync-fields"> ${T("sync.alternativePassword")}</label><div id="setup-sync-fields" hidden><label>${T("setup.syncPassword")}<input name="sync_password" type="password" minlength="8" autocomplete="new-password"></label><label>${T("setup.syncConfirm")}<input name="sync_confirm" type="password" minlength="8" autocomplete="new-password"></label></div><button>${T("setup.create")}</button></form></section>`;
 }
 export function loginPage(
   csrf: string,
   t: Translate = translator("en"),
+  oidc?: { name: string; passwordUsers: boolean },
 ): string {
-  return `<section><h1>${e(t("auth.signIn"))}</h1><form method="post">${hidden(csrf)}<label>${e(t("auth.adminPassword"))}<input name="password" type="password" required></label><button>${e(t("auth.signIn"))}</button></form></section>`;
+  // The provider button sits below the password form.
+  const provider = oidc
+    ? `<p><a class="button secondary" href="/login/oidc">${e(t("auth.signInWith", { name: oidc.name }))}</a></p>`
+    : "";
+  return `<section><h1>${e(t("auth.signIn"))}</h1><form method="post">${hidden(csrf)}<label>${e(t("auth.username"))}<input name="username" required autocomplete="username"></label><label>${e(t("auth.password"))}<input name="password" type="password" required autocomplete="current-password"></label><button>${e(t("auth.signIn"))}</button></form>${provider}</section>`;
 }
 function readingTime(row: Row, language: Language = "en"): string {
   const trusted = row.time_quality === "trusted";
@@ -246,6 +262,7 @@ export function dashboardPage(
   language: Language = "en",
 ): string {
   const t = translator(language);
+  const showScale = scales.length > 1;
   const selections = Object.fromEntries(
     cards.map(({ user, metric = 1 }) => [`metric_${user.id}`, metric]),
   );
@@ -264,8 +281,8 @@ export function dashboardPage(
     ${metricPicker(metrics, metric, `metric_${user.id}`, selections, t)}
     ${
       readings.length
-        ? `<p class="metric">${metricLabel(readings[0], metric, unit, language)}</p><div class="wide"><table><thead><tr><th>${e(t("dashboard.when"))}</th><th>${e(metricTitle(metric, t))}</th><th>${e(t("dashboard.scale"))}</th></tr></thead><tbody>
-    ${readings.map((r) => `<tr data-reading-id="${e(r.id)}"><td>${readingTime(r, language)}</td><td>${metricLabel(r, metric, unit, language)}</td><td>${e(r.scale_label)}</td></tr>`).join("")}</tbody></table></div>`
+        ? `<p class="metric">${metricLabel(readings[0], metric, unit, language)}</p><div class="wide"><table><thead><tr><th>${e(t("dashboard.when"))}</th><th>${e(metricTitle(metric, t))}</th>${showScale ? `<th>${e(t("dashboard.scale"))}</th>` : ""}</tr></thead><tbody>
+    ${readings.map((r) => `<tr data-reading-id="${e(r.id)}"><td>${readingTime(r, language)}</td><td>${metricLabel(r, metric, unit, language)}</td>${showScale ? `<td>${e(r.scale_label)}</td>` : ""}</tr>`).join("")}</tbody></table></div>`
         : `<p class="empty">${e(t("dashboard.noReadings"))}</p>`
     }</section>`,
           )
@@ -281,21 +298,26 @@ export function readingsPage(
   metrics: Metric[] = [METRICS[0]],
   metric = 1,
   language: Language = "en",
+  showScale = true,
+  canDelete = true,
+  visiblePeople = users.length,
 ): string {
   const t = translator(language);
   const T = (key: MessageKey) => e(t(key));
+  // With a single visible person the column says nothing, unless readings still need an owner.
+  const showUser = visiblePeople > 1 || readings.some((r) => !r.user_id);
   return `<section><h1>${T("nav.readings")}</h1>${metricPicker(metrics, metric, "metric", {}, t)}
     ${
       readings.length
-        ? `<div class="wide"><table><thead><tr><th>${T("dashboard.when")}</th><th>${e(metricTitle(metric, t))}</th><th>${T("readings.user")}</th><th>${T("dashboard.scale")}</th>${metric === 1 ? `<th>${T("readings.healthSync")}</th>` : ""}<th>${T("readings.actions")}</th></tr></thead><tbody>
+        ? `<div class="wide"><table><thead><tr><th>${T("dashboard.when")}</th><th>${e(metricTitle(metric, t))}</th>${showUser ? `<th>${T("readings.user")}</th>` : ""}${showScale ? `<th>${T("dashboard.scale")}</th>` : ""}${metric === 1 ? `<th>${T("readings.healthSync")}</th>` : ""}<th>${T("readings.actions")}</th></tr></thead><tbody>
     ${readings
       .map(
         (r) =>
-          `<tr data-reading-id="${e(r.id)}"><td>${readingTime(r, language)}</td><td>${metricLabel(r, metric, unit, language)}</td><td>${r.user_id ? `<a href="/users/${e(r.user_id)}/readings">${e(r.user_name)}</a>` : `<span class="badge warn">${T("readings.unassigned")}</span>`}</td><td>${e(r.scale_label)}</td>${metric === 1 ? `<td>${healthSyncStatus(r, language)}</td>` : ""}<td>${
+          `<tr data-reading-id="${e(r.id)}"><td>${readingTime(r, language)}</td><td>${metricLabel(r, metric, unit, language)}</td>${showUser ? `<td>${r.user_id ? `<a href="/users/${e(r.user_id)}/readings">${e(r.user_name)}</a>` : `<span class="badge warn">${T("readings.unassigned")}</span>`}</td>` : ""}${showScale ? `<td>${e(r.scale_label)}</td>` : ""}${metric === 1 ? `<td>${healthSyncStatus(r, language)}</td>` : ""}<td>${
             r.user_id
               ? "—"
               : `<div class="actions">${users.length ? `<form class="inline-form" action="/readings/${e(r.id)}/assign" method="post">${hidden(csrf)}<label class="hint">${T("readings.assignTo")}</label><select name="user_id" required><option value="">${T("readings.chooseUser")}</option>${users.map((u) => option(u.id, u.name, "")).join("")}</select><button>${T("readings.assign")}</button></form>` : ""}
-      <form action="/readings/${e(r.id)}/delete" method="post" data-confirm="${T("readings.confirmDelete")}">${hidden(csrf)}<button class="danger">${T("common.delete")}</button></form></div>`
+      ${canDelete ? `<form action="/readings/${e(r.id)}/delete" method="post" data-confirm="${T("readings.confirmDelete")}">${hidden(csrf)}<button class="danger">${T("common.delete")}</button></form>` : ""}</div>`
           }</td></tr>`,
       )
       .join("")}
@@ -310,16 +332,17 @@ export function userReadingsPage(
   metrics: Metric[] = [METRICS[0]],
   metric = 1,
   language: Language = "en",
+  showScale = true,
 ): string {
   const t = translator(language);
   const T = (key: MessageKey) => e(t(key));
   return `<section><a href="/">${T("userReadings.back")}</a><h1>${e(t("userReadings.title", { name: String(user.name ?? "") }))}</h1>${metricPicker(metrics, metric, "metric", {}, t)}
     ${
       readings.length
-        ? `<div class="wide"><table><thead><tr><th>${T("dashboard.when")}</th><th>${e(metricTitle(metric, t))}</th><th>${T("dashboard.scale")}</th><th>${T("userReadings.attribution")}</th>${metric === 1 ? `<th>${T("readings.healthSync")}</th>` : ""}</tr></thead><tbody>${readings
+        ? `<div class="wide"><table><thead><tr><th>${T("dashboard.when")}</th><th>${e(metricTitle(metric, t))}</th>${showScale ? `<th>${T("dashboard.scale")}</th>` : ""}<th>${T("userReadings.attribution")}</th>${metric === 1 ? `<th>${T("readings.healthSync")}</th>` : ""}</tr></thead><tbody>${readings
             .map(
               (r) =>
-                `<tr><td>${readingTime(r, language)}</td><td>${metricLabel(r, metric, unit, language)}</td><td>${e(r.scale_label)}</td><td>${e(attributionLabel(r.attribution, t))}</td>${metric === 1 ? `<td>${healthSyncStatus(r, language)}</td>` : ""}</tr>`,
+                `<tr><td>${readingTime(r, language)}</td><td>${metricLabel(r, metric, unit, language)}</td>${showScale ? `<td>${e(r.scale_label)}</td>` : ""}<td>${e(attributionLabel(r.attribution, t))}</td>${metric === 1 ? `<td>${healthSyncStatus(r, language)}</td>` : ""}</tr>`,
             )
             .join("")}</tbody></table></div>`
         : `<p class="empty">${T("userReadings.none")}</p>`
@@ -366,10 +389,58 @@ function userFields(
     <label>${T("users.approxAge")}<input name="age_years" type="number" step="0.1" value="${e(user?.age_years)}"></label>
     <label>${T("users.sex")}<select name="sex">${option(0, t("users.male"), user?.sex ?? 0)}${option(1, t("users.female"), user?.sex ?? 0)}</select></label>
     <label>${T("users.recognitionWeight")}<input name="reference_weight_kg" type="number" step="any" value="${e(user?.reference_weight_kg)}" title="${T("users.recognitionHint")}" required></label></div>
-    <fieldset><legend>${T("nav.scales")}</legend>${scales.map((s) => `<label><input type="checkbox" name="scales" value="${e(s.id)}"${members.has(s.id) ? " checked" : ""}> ${e(s.label)}</label>`).join("")}</fieldset>${scales
+    ${
+      scales.length > 1
+        ? `<fieldset><legend>${T("nav.scales")}</legend>${scales.map((s) => `<label><input type="checkbox" name="scales" value="${e(s.id)}"${members.has(s.id) ? " checked" : ""}> ${e(s.label)}</label>`).join("")}</fieldset>`
+        : scales.length === 1
+          ? `<label><input type="checkbox" name="scales" value="${e(scales[0].id)}"${!user || members.has(scales[0].id) ? " checked" : ""}> ${T("users.onScale")}</label>`
+          : ""
+    }${scales
       .filter((s) => members.has(s.id) && screens?.has(s.id))
       .map((s) => screenOrder(s, screens!.get(s.id)!, t))
       .join("")}`;
+}
+/** Shown once after creating a Sync token; only its hash is stored. */
+export function syncTokenPage(
+  token: string,
+  username: string,
+  language: Language = "en",
+): string {
+  const t = translator(language);
+  return `<section><h1>${e(t("account.syncTokenTitle"))}</h1><p>${e(t("account.syncTokenOnce"))}</p><p><code>${e(token)}</code></p><p class="hint">${e(t("account.syncTokenUse", { name: username }))}</p><a class="button" href="/account">${e(t("common.continue"))}</a></section>
+`;
+}
+/** The signed-in account: its password and the profiles of its people. */
+export function accountPage(
+  account: { username: string; role: string },
+  people: Row[],
+  csrf: string,
+  language: Language = "en",
+  hasSyncToken = false,
+): string {
+  const t = translator(language);
+  const T = (key: MessageKey) => e(t(key));
+  return `<section class="page-heading"><div><h1>${T("account.title")}</h1><p>${e(t("account.signedInAs", { name: account.username }))} · ${T(account.role === "admin" ? "account.role.admin" : "account.role.user")}</p></div></section>
+    <div class="firmware-grid"><section><h2>${T("account.changeUsername")}</h2><form action="/account" method="post">${hidden(csrf)}<input type="hidden" name="purpose" value="username">
+      <label>${T("auth.username")}<input name="username" value="${e(account.username)}" maxlength="64" required autocomplete="username"></label>
+      <button>${T("common.save")}</button></form></section>
+    <section><h2>${T("account.changePassword")}</h2><form action="/account" method="post">${hidden(csrf)}
+      <label>${T("account.currentPassword")}<input name="current" type="password" required autocomplete="current-password"></label>
+      <label>${T("account.newPassword")}<input name="new" type="password" minlength="8" required autocomplete="new-password"></label>
+      <label>${T("account.confirmPassword")}<input name="confirm" type="password" minlength="8" required autocomplete="new-password"></label>
+      <button>${T("common.save")}</button></form></section>
+    <section><h2>${T("account.syncToken")}</h2><p>${T("account.syncTokenIntro")}</p>
+      <form action="/account" method="post">${hidden(csrf)}<input type="hidden" name="purpose" value="sync_token"><button>${T(hasSyncToken ? "account.syncTokenRenew" : "account.syncTokenCreate")}</button></form>${
+        hasSyncToken
+          ? `<form action="/account" method="post">${hidden(csrf)}<input type="hidden" name="purpose" value="sync_token_revoke"><button class="secondary">${T("account.syncTokenRevoke")}</button></form>`
+          : ""
+      }</section>
+    <section><h2>${T("account.people")}</h2>${
+      people.length
+        ? `<p class="hint">${T("account.profileHint")}</p><ul>${people.map((u) => `<li>${e(u.name)} <button type="button" class="secondary" data-open-dialog="edit-user-${e(u.id)}">${T("common.edit")}</button></li>`).join("")}</ul>`
+        : `<p class="empty">${T("account.noPeople")}</p>`
+    }</section></div>
+    ${people.map((u) => `<dialog id="edit-user-${e(u.id)}"><button type="button" class="dialog-close" data-close-dialog>×</button><h2>${e(t("users.edit", { name: String(u.name ?? "") }))}</h2><form action="/users/${e(u.id)}" method="post">${hidden(csrf)}${userFields(u, [], new Set(), t)}<div class="dialog-actions"><button>${T("users.save")}</button></div></form></dialog>`).join("")}`;
 }
 export function usersPage(
   users: Row[],
@@ -399,6 +470,7 @@ export function usersPage(
 ): string {
   const t = translator(language);
   const T = (key: MessageKey) => e(t(key));
+  const showScales = scales.length > 1;
   return `<section><div class="page-heading"><div><h1>${T("nav.users")}</h1></div><div class="actions"><button type="button" class="secondary" data-open-dialog="import-users-dialog">${T("users.importWithings")}</button><button type="button" data-open-dialog="add-user-dialog">${T("users.add")}</button></div></div>
     ${
       preview
@@ -410,25 +482,27 @@ export function usersPage(
     }
     ${
       users.length
-        ? `<div class="wide"><table><thead><tr><th>${T("users.name")}</th><th>${T("users.shortName")}</th><th>${T("users.height")}</th><th>${T("users.ageDob")}</th><th>${T("users.sex")}</th><th>${T("nav.scales")}</th><th>${T("users.status")}</th><th></th></tr></thead><tbody>
+        ? `<div class="wide"><table><thead><tr><th>${T("users.name")}</th><th>${T("users.shortName")}</th><th>${T("users.height")}</th><th>${T("users.ageDob")}</th><th>${T("users.sex")}</th>${showScales ? `<th>${T("nav.scales")}</th>` : ""}<th>${T("users.status")}</th><th></th></tr></thead><tbody>
     ${users
       .map(
         (
           u,
         ) => `<tr><td>${e(u.name)}</td><td>${e(u.short_name)}</td><td>${Math.round(n(u.height_cm))} cm</td><td>${e(u.birth_date || u.age_years)}</td><td>${u.sex === 0 ? T("users.male") : T("users.female")}</td>
-      <td>${scales
-        .filter((s) => memberships.get(u.id)?.has(s.id))
-        .map((s) => e(s.label))
-        .join(
-          ", ",
-        )}</td><td>${u.active ? T("users.active") : T("users.retired")}</td><td><button type="button" class="secondary" data-open-dialog="edit-user-${e(u.id)}">${T("common.edit")}</button></td></tr>`,
+      ${
+        showScales
+          ? `<td>${scales
+              .filter((s) => memberships.get(u.id)?.has(s.id))
+              .map((s) => e(s.label))
+              .join(", ")}</td>`
+          : ""
+      }<td>${u.active ? T("users.active") : T("users.retired")}</td><td><button type="button" class="secondary" data-open-dialog="edit-user-${e(u.id)}">${T("common.edit")}</button></td></tr>`,
       )
       .join("")}</tbody></table></div>`
         : `<p class="empty">${T("dashboard.noUsers")}</p>`
     }</section>
     <dialog id="import-users-dialog"${importScaleId ? " data-auto-open" : ""}><button type="button" class="dialog-close" data-close-dialog>×</button><h2>${T("users.importWithings")}</h2>
       <p>${T("users.importIntro")}</p>
-      ${fetchMode ? `<form action="/users/fetch-withings" method="post">${hidden(csrf)}<label>${T("dashboard.scale")}<select name="scale_id" required><option value="">${T("users.chooseScale")}</option>${scales.map((s) => option(s.id, s.label, importScaleId ?? "")).join("")}</select></label><button>${T("users.fetch")}</button></form>` : `<p>${T("users.importUnavailable")}</p>`}</dialog>
+      ${fetchMode ? `<form action="/users/fetch-withings" method="post">${hidden(csrf)}<label>${T("dashboard.scale")}<select name="scale_id" required><option value="">${T("users.chooseScale")}</option>${scales.map((s) => option(s.id, s.label, importScaleId ?? (scales.length === 1 ? scales[0].id : ""))).join("")}</select></label><button>${T("users.fetch")}</button></form>` : `<p>${T("users.importUnavailable")}</p>`}</dialog>
     <dialog id="add-user-dialog"><button type="button" class="dialog-close" data-close-dialog>×</button><h2>${T("users.add")}</h2><form action="/users" method="post">${hidden(csrf)}${userFields(null, scales, new Set(), t)}<button>${T("users.save")}</button></form></dialog>
     ${users
       .map(
