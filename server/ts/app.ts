@@ -1243,6 +1243,7 @@ async function screenChoiceUpdates(
           chosenScreens(
             current.base,
             form.getAll(`screens_${scaleId}`).map(Number),
+            current.offer,
           ),
           scaleId,
           userId,
